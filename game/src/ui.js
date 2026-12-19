@@ -106,13 +106,13 @@ SC.ui = (() => {
     c.fillStyle = tg;
     c.fillText('SKY COURIER', tx, 52 * u);
     c.restore();
-    shadowText('12 routes · ring boosts · storms · unlockable liveries', tx, 96 * u, 17.5 * u, '#eaf2fc', 'center', 700);
+    shadowText('12 routes · ring boosts · cargo drops · storms · unlockable liveries', tx, 96 * u, 17.5 * u, '#eaf2fc', 'center', 700);
     // Parcel-wing emblem either side of subtitle.
     for (const side of [-1, 1]) {
       c.strokeStyle = 'rgba(255,210,62,0.85)'; c.lineWidth = 2.4 * u; c.lineCap = 'round';
       c.beginPath();
-      c.moveTo(tx + side * 252 * u, 96 * u); c.lineTo(tx + side * 322 * u, 96 * u);
-      c.moveTo(tx + side * 262 * u, 105 * u); c.lineTo(tx + side * 308 * u, 105 * u);
+      c.moveTo(tx + side * 342 * u, 96 * u); c.lineTo(tx + side * 412 * u, 96 * u);
+      c.moveTo(tx + side * 352 * u, 105 * u); c.lineTo(tx + side * 398 * u, 105 * u);
       c.stroke();
     }
     // Total stars + top-right buttons.
@@ -154,12 +154,23 @@ SC.ui = (() => {
       }
       c.lineTo(x + cw - 7 * u, y + 49 * u); c.closePath(); c.fill();
       c.strokeStyle = '#ffd23e'; c.lineWidth = 3 * u;
-      c.beginPath(); c.arc(x + cw * 0.62, y + 27 * u, 10.5 * u, 0, 6.283); c.stroke();
+      c.beginPath(); c.arc(x + cw * 0.58, y + 27 * u, 10.5 * u, 0, 6.283); c.stroke();
+      // Mini drop target in the scene strip.
+      c.fillStyle = '#ff5da2';
+      c.beginPath(); c.ellipse(x + cw * 0.8, y + 40 * u, 13 * u, 4.6 * u, 0, 0, 6.283); c.fill();
+      c.fillStyle = '#fff';
+      c.beginPath(); c.ellipse(x + cw * 0.8, y + 40 * u, 7.5 * u, 2.7 * u, 0, 0, 6.283); c.fill();
+      c.fillStyle = '#ffd23e';
+      c.beginPath(); c.ellipse(x + cw * 0.8, y + 40 * u, 3.2 * u, 1.3 * u, 0, 0, 6.283); c.fill();
+      c.strokeStyle = 'rgba(255,93,162,0.75)'; c.lineWidth = 2.4 * u;
+      c.beginPath(); c.moveTo(x + cw * 0.8, y + 38 * u); c.lineTo(x + cw * 0.8, y + 14 * u); c.stroke();
       c.restore();
       text(`${i + 1}. ${route.name}`, x + 13 * u, y + 66 * u, 17.5 * u, unlocked ? '#fff' : 'rgba(230,238,250,0.55)', 'left', 800);
       text(route.sub, x + 13 * u, y + 86 * u, 13 * u, 'rgba(190,210,235,0.85)', 'left', 600);
       stars(x + cw - 52 * u, y + 65 * u, 5, route.diff, 6.4 * u, '#ffb03a');
-      text(`◯ ${route.rings} rings · ${route.time}s`, x + 13 * u, y + 103 * u, 12.5 * u, 'rgba(255,220,150,0.92)', 'left', 700);
+      const wx = SC.WEATHER[route.weather] || SC.WEATHER.clear;
+      text(`${wx.icon} ${wx.label} · ◯ ${route.rings} · ▣ ${route.drops} drops · ${route.time}s`,
+        x + 13 * u, y + 103 * u, 12.5 * u, 'rgba(255,220,150,0.95)', 'left', 700);
       if (rec && rec.grade) {
         const gc = { S: '#ffd23e', A: '#52e07a', B: '#4ab8e8', C: '#c8cfda' }[rec.grade];
         c.beginPath(); c.arc(x + cw - 24 * u, y + 96 * u, 13.5 * u, 0, 6.283);
@@ -205,7 +216,7 @@ SC.ui = (() => {
       text(selected ? 'SELECTED' : unlocked ? 'Click to equip' : `★ ${liv.stars} to unlock`,
         x + lw / 2, y + 69 * u, 11 * u, selected ? '#ffd23e' : 'rgba(180,205,235,0.8)', 'center', 700);
     });
-    shadowText('WASD / arrows fly · Shift boost · Space dive · mouse steer (hold) · P pause · M mute',
+    shadowText('WASD / arrows fly · SPACE drop cargo · Shift boost · C dive · hold mouse to steer · P pause · M mute',
       V.W / 2, V.H - 17 * u, 14.5 * u, 'rgba(230,240,252,0.92)', 'center', 700);
     if (G.showHow) drawHow(G);
   }
@@ -214,19 +225,20 @@ SC.ui = (() => {
     const c = ctx(), u = V.H / 720;
     buttons = buttons.filter((b) => b.action === 'how');
     c.fillStyle = 'rgba(4,10,20,0.62)'; c.fillRect(0, 0, V.W, V.H);
-    const w = 640 * u, h = 470 * u, x = (V.W - w) / 2, y = (V.H - h) / 2;
+    const w = 660 * u, h = 522 * u, x = (V.W - w) / 2, y = (V.H - h) / 2;
     panel(x, y, w, h);
     text('HOW TO FLY', V.W / 2, y + 42 * u, 30 * u, '#ffd23e', 'center', 900);
     const rows = [
       ['W / S or ↑ / ↓', 'Climb and dive'],
       ['A / D or ← / →', 'Bank and turn'],
+      ['Space / F', 'DROP CARGO onto the pink target'],
       ['Shift', 'Boost (watch your speed)'],
-      ['Space', 'Dive-boost: trade altitude for speed'],
-      ['Hold mouse', 'Steer toward the pointer'],
+      ['C', 'Dive-boost: trade altitude for speed'],
+      ['Hold mouse', 'Steer toward the pointer (click DROP to drop)'],
       ['P / Esc · R · M', 'Pause · restart route · mute'],
     ];
     rows.forEach(([k, v], i) => {
-      const ry = y + 92 * u + i * 34 * u;
+      const ry = y + 88 * u + i * 33 * u;
       rr(x + 42 * u, ry - 14 * u, 196 * u, 28 * u, 8 * u);
       c.fillStyle = 'rgba(255,255,255,0.1)'; c.fill();
       text(k, x + 140 * u, ry + 1, 15 * u, '#ffe9a8', 'center', 800);
@@ -234,11 +246,12 @@ SC.ui = (() => {
     });
     const tips = [
       'Thread gold rings for +4s and combo score. Missing one breaks the combo.',
+      'Drop crates on pink targets: PERFECT +400/+6s, GOOD +200/+3s. Wind drifts the parachute —',
+      'the white dashed marker shows where a crate dropped right now would land. Green means DROP!',
       'Storm cells shake the plane; balloons and birds are solid. So is the ground.',
-      'Reach the green landing pad before the timer ends. Hull or parcel at 0% ends the run.',
-      'Grades earn stars; stars unlock liveries, finishes unlock the next route.',
+      'Reach the green landing pad before the timer ends. Grades earn stars and unlock liveries.',
     ];
-    tips.forEach((tip, i) => text(tip, V.W / 2, y + 312 * u + i * 27 * u, 15 * u, 'rgba(205,225,248,0.95)', 'center', 600));
+    tips.forEach((tip, i) => text(tip, V.W / 2, y + 332 * u + i * 26 * u, 15 * u, 'rgba(205,225,248,0.95)', 'center', 600));
     button(V.W / 2 - 80 * u, y + h - 58 * u, 160 * u, 42 * u, 'GOT IT', 'how', { primary: true, size: 17 * u });
   }
 
@@ -256,19 +269,20 @@ SC.ui = (() => {
     text(fmtTime(G.timeLeft), 32 * u, 70 * u, 37 * u, low ? '#ff6a5a' : '#ffffff', 'left', 900);
     c.restore();
     text('TIME', 196 * u, 70 * u, 13 * u, 'rgba(180,205,235,0.85)', 'left', 800);
-    // Top-right: score, rings, combo.
-    panel(V.W - 268 * u, 14 * u, 252 * u, 84 * u);
-    text('SCORE', V.W - 252 * u, 36 * u, 13 * u, 'rgba(180,205,235,0.85)', 'left', 800);
+    // Top-right: score, rings, drops, combo.
+    panel(V.W - 356 * u, 14 * u, 340 * u, 84 * u);
+    text('SCORE', V.W - 340 * u, 36 * u, 13 * u, 'rgba(180,205,235,0.85)', 'left', 800);
     text(String(G.score), V.W - 32 * u, 37 * u, 24 * u, '#fff', 'right', 900);
-    text(`RINGS ${G.ringsHit}/${route.rings}`, V.W - 252 * u, 70 * u, 17 * u, '#7df0d8', 'left', 800);
+    text(`◯ RINGS ${G.ringsHit}/${route.rings}`, V.W - 340 * u, 70 * u, 15 * u, '#7df0d8', 'left', 800);
+    text(`▣ DROPS ${G.dropsHit}/${route.drops}`, V.W - 224 * u, 70 * u, 15 * u, '#ff9ecb', 'left', 800);
     if (G.combo >= 2) {
-      const s = 1 + Math.max(0, G.comboPop) * 0.35;
+      const s = 1 + Math.max(0, G.comboPop) * 0.3;
       c.save();
-      c.translate(V.W - 78 * u, 70 * u); c.scale(s, s);
-      text(`COMBO ×${G.combo}`, 0, 0, 19 * u, '#ffd23e', 'center', 900);
+      c.translate(V.W - 32 * u, 70 * u); c.scale(s, s);
+      text(`COMBO ×${G.combo}`, 0, 0, 16 * u, '#ffd23e', 'right', 900);
       c.restore();
     } else {
-      text('COMBO ×1', V.W - 78 * u, 70 * u, 15 * u, 'rgba(200,215,238,0.6)', 'center', 800);
+      text('COMBO ×1', V.W - 32 * u, 70 * u, 14.5 * u, 'rgba(200,215,238,0.6)', 'right', 800);
     }
     drawCompass(G, u);
     drawGuide(G, u);
@@ -297,6 +311,8 @@ SC.ui = (() => {
       V.W - 142 * u, V.H - 24 * u, 12 * u, 'rgba(180,205,235,0.7)', 'center', 600);
     drawProgress(G, u);
     drawPopups(G, u);
+    drawDropPrompt(G, u);
+    drawDropButton(G, u);
     if (G.warning) {
       const w = 430 * u;
       rr((V.W - w) / 2, 104 * u, w, 38 * u, 12 * u);
@@ -315,6 +331,55 @@ SC.ui = (() => {
       c.restore();
       shadowText(route.desc, V.W / 2, V.H * 0.36 + 72 * u, 19 * u, '#fff', 'center', 700);
     }
+  }
+  function drawDropPrompt(G, u) {
+    if (G.countdown > 0 || G.warning || G.objectiveKind !== 'drop' || G.parcels <= 0) return;
+    const dz = G.objective.z - G.plane.z;
+    if (dz > 360 || dz < -20) return;
+    const c = ctx();
+    const first = G.dropsResolved === 0 && G.crates.length === 0;
+    const wind = G.world.wind.x;
+    const windTxt = Math.abs(wind) > 1.5 ? ` · wind ${wind > 0 ? '→' : '←'}` : '';
+    const label = G.dropReady
+      ? '▣ DROP NOW!  Press SPACE'
+      : first
+        ? `▣ DROP ZONE AHEAD — press SPACE when the marker turns green${windTxt}`
+        : `▣ Press SPACE to drop cargo${windTxt}`;
+    const w = (G.dropReady ? 360 : first ? 640 : 440) * u;
+    const pulse = G.dropReady ? 0.82 + 0.18 * Math.sin(G.t * 10) : 1;
+    c.save(); c.globalAlpha = pulse;
+    rr((V.W - w) / 2, 104 * u, w, 40 * u, 12 * u);
+    c.fillStyle = G.dropReady ? 'rgba(22,110,52,0.92)' : 'rgba(120,24,70,0.88)'; c.fill();
+    c.strokeStyle = G.dropReady ? '#52e07a' : '#ff9ecb'; c.lineWidth = 2 * u; c.stroke();
+    text(label, V.W / 2, 125 * u, (G.dropReady ? 20 : 16.5) * u, '#fff', 'center', 900);
+    c.restore();
+  }
+  function drawDropButton(G, u) {
+    const c = ctx();
+    const x = V.W - 268 * u, y = V.H - 170 * u, w = 252 * u, h = 42 * u;
+    const hover = mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
+    if (G.parcels > 0 && G.countdown <= 0) buttons.push({ x, y, w, h, action: 'drop' });
+    rr(x, y, w, h, 13 * u);
+    c.fillStyle = G.parcels <= 0 ? 'rgba(40,50,66,0.8)'
+      : G.dropReady ? (hover ? '#2fae5c' : '#1f9d4d')
+      : hover ? 'rgba(190,44,110,0.95)' : 'rgba(150,30,86,0.9)';
+    c.fill();
+    c.strokeStyle = G.parcels <= 0 ? 'rgba(160,180,205,0.4)' : G.dropReady ? '#a8f0c0' : '#ffb7d9';
+    c.lineWidth = 2 * u; c.stroke();
+    // Parcel pips: one crate icon per parcel still aboard.
+    for (let i = 0; i < G.route.drops; i++) {
+      const px = x + 24 * u + i * 26 * u, py = y + h / 2;
+      c.fillStyle = i < G.parcels ? '#ffd9a8' : 'rgba(255,255,255,0.22)';
+      c.fillRect(px - 8 * u, py - 8 * u, 16 * u, 16 * u);
+      c.strokeStyle = 'rgba(90,55,20,0.85)'; c.lineWidth = 1.6 * u;
+      c.strokeRect(px - 8 * u, py - 8 * u, 16 * u, 16 * u);
+      c.beginPath();
+      c.moveTo(px, py - 8 * u); c.lineTo(px, py + 8 * u);
+      c.moveTo(px - 8 * u, py); c.lineTo(px + 8 * u, py);
+      c.stroke();
+    }
+    text(G.parcels > 0 ? 'DROP  [SPACE]' : 'CARGO EMPTY',
+      x + w - 16 * u, y + h / 2 + 1, 17 * u, '#fff', 'right', 900);
   }
   function drawCompass(G, u) {
     const c = ctx();
@@ -340,7 +405,8 @@ SC.ui = (() => {
       let rel = bearing - headingDeg;
       while (rel > 180) rel -= 360; while (rel < -180) rel += 360;
       const px = V.W / 2 + SC.clamp(rel, -62, 62) * (w / 130);
-      c.fillStyle = G.nextRing < G.route.rings ? '#ffd23e' : '#52e07a';
+      c.fillStyle = G.objectiveKind === 'drop' ? '#ff5da2'
+        : G.objectiveKind === 'pad' ? '#52e07a' : '#ffd23e';
       c.beginPath();
       c.moveTo(px, y + 7 * u); c.lineTo(px + 7 * u, y + 16 * u);
       c.lineTo(px, y + 25 * u); c.lineTo(px - 7 * u, y + 16 * u);
@@ -358,16 +424,28 @@ SC.ui = (() => {
     const c = ctx();
     const p = SC.render.project(obj.x, obj.y, obj.z);
     const dist = Math.round(Math.hypot(obj.x - G.plane.x, obj.z - G.plane.z) * 2);
-    const isPad = G.nextRing >= G.route.rings;
-    const col = isPad ? '#52e07a' : '#ffd23e';
+    const kind = G.objectiveKind;
+    const col = kind === 'pad' ? '#52e07a' : kind === 'drop' ? '#ff5da2' : '#ffd23e';
+    const label = kind === 'pad' ? `PAD ${dist}m`
+      : kind === 'drop' ? `▣ DROP ${dist}m`
+      : G.nextObj === 0 ? `FIRST RING ${dist}m` : `${dist}m`;
     if (p && p.x > 60 && p.x < V.W - 60 && p.y > 90 * u && p.y < V.H - 90 * u) {
-      // Diamond reticle on the objective itself.
-      const r = 15 * u + Math.sin(G.t * 5) * 2.4 * u;
+      // Diamond reticle on the objective itself (bigger for the first one).
+      const big = G.nextObj === 0 || kind === 'drop';
+      const r = (big ? 21 : 15) * u + Math.sin(G.t * 5) * 2.6 * u;
       c.strokeStyle = col; c.lineWidth = 2.6 * u;
       c.beginPath();
       c.moveTo(p.x, p.y - r); c.lineTo(p.x + r, p.y); c.lineTo(p.x, p.y + r); c.lineTo(p.x - r, p.y);
       c.closePath(); c.stroke();
-      shadowText(isPad ? `PAD ${dist}m` : `${dist}m`, p.x, p.y + r + 15 * u, 14.5 * u, col, 'center', 800);
+      if (big) { // outer pulse ring so the first objective cannot be missed
+        const r2 = r + 9 * u + Math.sin(G.t * 5) * 3 * u;
+        c.globalAlpha = 0.55;
+        c.beginPath();
+        c.moveTo(p.x, p.y - r2); c.lineTo(p.x + r2, p.y); c.lineTo(p.x, p.y + r2); c.lineTo(p.x - r2, p.y);
+        c.closePath(); c.stroke();
+        c.globalAlpha = 1;
+      }
+      shadowText(label, p.x, p.y + r + 16 * u, 14.5 * u, col, 'center', 800);
     } else {
       // Edge chevron pointing the way.
       const bearing = Math.atan2(obj.x - G.plane.x, obj.z - G.plane.z);
@@ -385,7 +463,7 @@ SC.ui = (() => {
       c.moveTo(20 * u, 0); c.lineTo(-10 * u, -13 * u); c.lineTo(-4 * u, 0); c.lineTo(-10 * u, 13 * u);
       c.closePath(); c.fill();
       c.restore();
-      shadowText(isPad ? `PAD ${dist}m` : `${dist}m`, cx, cy + 30 * u, 14.5 * u, col, 'center', 800);
+      shadowText(label, cx, cy + 30 * u, 14.5 * u, col, 'center', 800);
     }
   }
   function drawProgress(G, u) {
@@ -398,6 +476,14 @@ SC.ui = (() => {
       const px = x + w * (ring.z / G.route.length);
       c.fillStyle = ring.state === 'hit' ? '#52e07a' : ring.state === 'miss' ? '#ff6a5a' : '#ffd23e';
       c.beginPath(); c.arc(px, y + 4 * u, 4.4 * u, 0, 6.283); c.fill();
+    }
+    for (const zone of G.world.drops) { // pink diamonds for drop zones
+      const px = x + w * (zone.z / G.route.length);
+      c.fillStyle = zone.state === 'hit' ? '#52e07a' : zone.state === 'miss' ? '#ff6a5a' : '#ff5da2';
+      c.beginPath();
+      c.moveTo(px, y - 3 * u); c.lineTo(px + 5.5 * u, y + 4 * u);
+      c.lineTo(px, y + 11 * u); c.lineTo(px - 5.5 * u, y + 4 * u);
+      c.closePath(); c.fill();
     }
     const px = x + w * SC.clamp(G.plane.z / G.route.length, 0, 1);
     c.fillStyle = '#fff';
@@ -457,6 +543,7 @@ SC.ui = (() => {
     text(G.failReason, V.W / 2, y + 94 * u, 16.5 * u, '#eaf2fc', 'center', 600);
     const rows = [
       ['Rings threaded', `${G.ringsHit} / ${G.route.rings}`],
+      ['Cargo drops', `${G.dropsHit} / ${G.route.drops}`],
       ['Distance flown', `${Math.round(G.plane.z * 2)} m`],
       ['Score', String(G.score)],
     ];
@@ -472,15 +559,15 @@ SC.ui = (() => {
     const u = V.H / 720, c = ctx(), r = G.result;
     buttons = [];
     dim(0.42);
-    const w = 560 * u, h = 540 * u, x = (V.W - w) / 2, y = (V.H - h) / 2;
+    const w = 560 * u, h = 562 * u, x = (V.W - w) / 2, y = (V.H - h) / 2;
     panel(x, y, w, h);
-    text('DELIVERED!', V.W / 2, y + 44 * u, 32 * u, '#52e07a', 'center', 900);
-    text(`${G.route.name} · ${G.livery.name}`, V.W / 2, y + 76 * u, 15.5 * u, 'rgba(205,225,248,0.9)', 'center', 700);
+    text('DELIVERED!', V.W / 2, y + 40 * u, 32 * u, '#52e07a', 'center', 900);
+    text(`${G.route.name} · ${G.livery.name}`, V.W / 2, y + 70 * u, 15.5 * u, 'rgba(205,225,248,0.9)', 'center', 700);
     // Grade medallion.
     const gc = { S: '#ffd23e', A: '#52e07a', B: '#4ab8e8', C: '#c8cfda' }[r.grade];
     const pop = 1 + Math.max(0, 0.5 - G.stateT) * 0.5;
     c.save();
-    c.translate(V.W / 2, y + 148 * u); c.scale(pop, pop);
+    c.translate(V.W / 2, y + 138 * u); c.scale(pop, pop);
     c.beginPath(); c.arc(0, 0, 47 * u, 0, 6.283);
     c.fillStyle = 'rgba(16,30,52,0.95)'; c.fill();
     c.strokeStyle = gc; c.lineWidth = 4.5 * u; c.stroke();
@@ -489,25 +576,26 @@ SC.ui = (() => {
     text(r.grade, 0, 2 * u, 56 * u, gc, 'center', 900);
     c.restore();
     const shownStars = G.stateT > 0.55 ? r.stars : G.stateT > 0.35 ? Math.min(2, r.stars) : Math.min(1, r.stars);
-    stars(V.W / 2, y + 222 * u, 3, shownStars, 15 * u);
+    stars(V.W / 2, y + 208 * u, 3, shownStars, 15 * u);
     const rows = [
       ['Flight time', fmtTime(r.time), `best ${r.bestTime ? fmtTime(r.bestTime) : '—'}`],
       ['Rings threaded', `${G.ringsHit} / ${G.route.rings}`, `+${r.ringScore}`],
+      ['Cargo drops', `${r.dropsHit} / ${r.dropsTotal} · ${r.accuracy}% accuracy`, `+${r.dropScore}`],
       ['Parcel integrity', `${Math.round(G.parcel)}%`, `+${r.parcelScore}`],
       ['Hull remaining', `${Math.round(G.hull)}%`, `+${r.hullScore}`],
       ['Time bonus', `${Math.max(0, G.timeLeft).toFixed(1)}s left`, `+${r.timeScore}`],
     ];
     rows.forEach(([k, v, extra], i) => {
-      const ry = y + 262 * u + i * 33 * u;
+      const ry = y + 242 * u + i * 31 * u;
       if (i % 2 === 0) { rr(x + 34 * u, ry - 15 * u, w - 68 * u, 30 * u, 8 * u); c.fillStyle = 'rgba(255,255,255,0.055)'; c.fill(); }
       text(k, x + 52 * u, ry, 16 * u, 'rgba(190,212,238,0.92)', 'left', 600);
       text(v, x + w - 150 * u, ry, 16.5 * u, '#fff', 'right', 800);
       text(extra, x + w - 52 * u, ry, 14.5 * u, '#ffd98a', 'right', 700);
     });
-    text('TOTAL SCORE', x + 52 * u, y + 428 * u, 16 * u, '#ffd23e', 'left', 900);
-    text(String(r.total), x + w - 52 * u, y + 428 * u, 27 * u, '#fff', 'right', 900);
+    text('TOTAL SCORE', x + 52 * u, y + 438 * u, 16 * u, '#ffd23e', 'left', 900);
+    text(String(r.total), x + w - 52 * u, y + 438 * u, 27 * u, '#fff', 'right', 900);
     if (r.unlocks.length) {
-      const uy = y + 458 * u;
+      const uy = y + 468 * u;
       rr(x + 34 * u, uy - 17 * u, w - 68 * u, 34 * u, 10 * u);
       c.fillStyle = 'rgba(245,184,30,0.18)'; c.fill();
       c.strokeStyle = 'rgba(255,210,62,0.75)'; c.lineWidth = 1.6; c.stroke();

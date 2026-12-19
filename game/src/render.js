@@ -501,6 +501,170 @@ const R = SC.render = (() => {
     }
   }
 
+  // Ground target circle following terrain height.
+  function groundCircle(route, cx, cz, r, lift) {
+    const pts = [];
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2;
+      const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+      const gy = Math.max(SC.terrainH(route, x, z), route.water !== null ? route.water : -99);
+      const p = project(x, gy + lift, z);
+      if (!p) return null;
+      pts.push(p);
+    }
+    return pts;
+  }
+  function drawDropZone(route, zone, state, t) {
+    const c = project(zone.x, zone.y, zone.z);
+    if (!c) return;
+    const active = state === 'next' || state === 'falling';
+    const col = state === 'hit' ? '#52e07a' : state === 'miss' ? '#8a8f98' : '#ff5da2';
+    if (active || state === 'todo') { // beacon light pillar, visible from afar
+      const top = project(zone.x, zone.y + 92, zone.z);
+      if (top) {
+        const pulse = 0.75 + 0.25 * Math.sin(t * (state === 'next' ? 6 : 3));
+        const g = ctx.createLinearGradient(0, top.y, 0, c.y);
+        g.addColorStop(0, 'rgba(255,93,162,0)');
+        g.addColorStop(1, `rgba(255,93,162,${(state === 'next' ? 0.46 : state === 'falling' ? 0.38 : 0.24) * pulse})`);
+        ctx.fillStyle = g;
+        const wTop = Math.max(2.5, top.s * 5.5), wBot = Math.max(7, c.s * 17);
+        ctx.beginPath();
+        ctx.moveTo(top.x - wTop, top.y); ctx.lineTo(top.x + wTop, top.y);
+        ctx.lineTo(c.x + wBot, c.y); ctx.lineTo(c.x - wBot, c.y);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+    // Concentric target: pink outer ring, white ring, pink disc, gold bullseye.
+    const rings = [
+      [zone.r, col, state === 'miss' ? 0.35 : 0.85],
+      [zone.r * 0.66, '#ffffff', state === 'miss' ? 0.3 : 0.8],
+      [zone.r * 0.42, col, state === 'miss' ? 0.3 : 0.9],
+      [zone.r * 0.2, '#ffd23e', state === 'miss' ? 0.35 : 0.95],
+    ];
+    for (const [r, fill, alpha] of rings) {
+      const pts = groundCircle(route, zone.x, zone.z, r, 0.55);
+      if (!pts) continue;
+      ctx.globalAlpha = alpha;
+      poly(pts, fill);
+      ctx.globalAlpha = 1;
+    }
+    if (state === 'next') { // expanding pulse ring + bouncing marker
+      const rr = 5 + ((t * 13) % (zone.r - 3));
+      const pts = groundCircle(route, zone.x, zone.z, rr, 0.8);
+      if (pts) {
+        ctx.beginPath();
+        pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+        ctx.closePath();
+        ctx.strokeStyle = `rgba(255,255,255,${Math.max(0, 0.85 - rr / zone.r)})`;
+        ctx.lineWidth = Math.max(1.6, c.s * 0.55); ctx.stroke();
+      }
+    }
+    if (state === 'hit' || state === 'miss') { // result glyph over the target
+      const s = Math.max(7, c.s * 5.2);
+      ctx.strokeStyle = col; ctx.lineWidth = Math.max(2.4, c.s * 1.1); ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (state === 'hit') {
+        ctx.moveTo(c.x - s, c.y - s * 0.55); ctx.lineTo(c.x - s * 0.25, c.y - s * 1.25);
+        ctx.lineTo(c.x + s * 1.1, c.y - s * 2.5);
+      } else {
+        ctx.moveTo(c.x - s * 0.8, c.y - s * 2.1); ctx.lineTo(c.x + s * 0.8, c.y - s * 0.5);
+        ctx.moveTo(c.x + s * 0.8, c.y - s * 2.1); ctx.lineTo(c.x - s * 0.8, c.y - s * 0.5);
+      }
+      ctx.stroke();
+      return;
+    }
+    // Floating parachute-crate icon, bobbing above the target.
+    const bob = Math.sin(t * 2.6 + zone.z * 0.01) * 1.8;
+    const ip = project(zone.x, zone.y + 30 + bob, zone.z);
+    if (!ip) return;
+    const s = Math.max(8, ip.s * 3.4);
+    ctx.fillStyle = state === 'next' ? '#ff5da2' : 'rgba(255,93,162,0.82)';
+    ctx.beginPath(); ctx.arc(ip.x, ip.y, s * 1.5, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath(); ctx.arc(ip.x, ip.y, s * 0.72, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(60,30,44,0.8)'; ctx.lineWidth = Math.max(1, s * 0.14);
+    ctx.beginPath();
+    ctx.moveTo(ip.x - s * 1.45, ip.y); ctx.lineTo(ip.x - s * 0.55, ip.y + s * 1.35);
+    ctx.moveTo(ip.x + s * 1.45, ip.y); ctx.lineTo(ip.x + s * 0.55, ip.y + s * 1.35);
+    ctx.stroke();
+    ctx.fillStyle = '#b07a42';
+    ctx.fillRect(ip.x - s * 0.62, ip.y + s * 1.3, s * 1.24, s * 1.05);
+    ctx.strokeStyle = '#6e4a20'; ctx.lineWidth = Math.max(1, s * 0.13);
+    ctx.strokeRect(ip.x - s * 0.62, ip.y + s * 1.3, s * 1.24, s * 1.05);
+    ctx.beginPath(); ctx.moveTo(ip.x, ip.y + s * 1.3); ctx.lineTo(ip.x, ip.y + s * 2.35); ctx.stroke();
+  }
+
+  function drawCrate(route, crate, t) {
+    const swayX = crate.landed ? 0 : Math.sin(t * 1.9 + crate.sway) * 1.1;
+    const p = project(crate.x + swayX, crate.y, crate.z);
+    if (!p) return;
+    const s = Math.max(2.2, p.s * 1.55);
+    // Ground shadow while falling.
+    if (!crate.landed) {
+      const gy = Math.max(SC.terrainH(route, crate.x, crate.z), route.water !== null ? route.water : -99);
+      const sp = project(crate.x, gy + 0.4, crate.z);
+      if (sp && crate.y - gy < 90) {
+        ctx.fillStyle = `rgba(10,16,24,${(0.3 * (1 - (crate.y - gy) / 90)).toFixed(3)})`;
+        ctx.beginPath(); ctx.ellipse(sp.x, sp.y, Math.max(3, sp.s * 2.6), Math.max(1.4, sp.s * 0.9), 0, 0, 6.283); ctx.fill();
+      }
+    }
+    if (!crate.landed && crate.t >= 0.35) { // open parachute canopy
+      const cw = s * 3.1, cy = p.y - s * 3.6;
+      const panels = ['#ff5da2', '#ffffff', '#ffd23e', '#ffffff', '#ff5da2'];
+      for (let i = 0; i < 5; i++) {
+        const a0 = Math.PI + (i / 5) * Math.PI, a1 = Math.PI + ((i + 1) / 5) * Math.PI;
+        ctx.fillStyle = panels[i];
+        ctx.beginPath();
+        ctx.moveTo(p.x, cy);
+        ctx.arc(p.x, cy, cw, a0, a1);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(60,30,44,0.75)'; ctx.lineWidth = Math.max(0.8, s * 0.16);
+      ctx.beginPath();
+      ctx.moveTo(p.x - cw, cy); ctx.lineTo(p.x - s * 0.9, p.y - s * 0.9);
+      ctx.moveTo(p.x + cw, cy); ctx.lineTo(p.x + s * 0.9, p.y - s * 0.9);
+      ctx.moveTo(p.x - cw * 0.45, cy - cw * 0.62); ctx.lineTo(p.x - s * 0.4, p.y - s * 0.9);
+      ctx.moveTo(p.x + cw * 0.45, cy - cw * 0.62); ctx.lineTo(p.x + s * 0.4, p.y - s * 0.9);
+      ctx.stroke();
+    } else if (crate.landed) { // collapsed canopy beside the crate
+      ctx.fillStyle = 'rgba(255,93,162,0.75)';
+      ctx.beginPath(); ctx.ellipse(p.x + s * 1.7, p.y + s * 0.55, s * 1.7, s * 0.5, 0.25, 0, 6.283); ctx.fill();
+    }
+    // The crate itself.
+    ctx.fillStyle = '#b07a42';
+    ctx.fillRect(p.x - s, p.y - s * 0.9, s * 2, s * 1.8);
+    ctx.fillStyle = '#96652f';
+    ctx.fillRect(p.x - s, p.y - s * 0.9, s, s * 1.8);
+    ctx.strokeStyle = '#6e4a20'; ctx.lineWidth = Math.max(1, s * 0.18);
+    ctx.strokeRect(p.x - s, p.y - s * 0.9, s * 2, s * 1.8);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - s * 0.9); ctx.lineTo(p.x, p.y + s * 0.9);
+    ctx.moveTo(p.x - s, p.y); ctx.lineTo(p.x + s, p.y);
+    ctx.stroke();
+    ctx.fillStyle = '#f4ecd8';
+    ctx.fillRect(p.x + s * 0.22, p.y - s * 0.55, s * 0.58, s * 0.44);
+  }
+
+  // White predicted-landing marker: where a crate dropped right now lands.
+  function drawAimMarker(route, aim, ready, t) {
+    const pts = groundCircle(route, aim.x, aim.z, 7.5, 0.9);
+    const c = project(aim.x, aim.y, aim.z);
+    if (!pts || !c) return;
+    const col = ready ? '#52e07a' : '#ffffff';
+    ctx.beginPath();
+    pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+    ctx.closePath();
+    ctx.strokeStyle = col; ctx.lineWidth = Math.max(2, c.s * 0.6);
+    ctx.setLineDash([Math.max(4, c.s * 1.6), Math.max(3, c.s * 1.1)]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const s = Math.max(4, c.s * 2.2);
+    ctx.beginPath();
+    ctx.moveTo(c.x - s, c.y); ctx.lineTo(c.x + s, c.y);
+    ctx.moveTo(c.x, c.y - s * 0.55); ctx.lineTo(c.x, c.y + s * 0.55);
+    ctx.lineWidth = Math.max(1.8, c.s * 0.45); ctx.stroke();
+  }
+
   function drawStorm(route, storm, t, flash) {
     const p = project(storm.x, storm.y, storm.z);
     if (!p) return;
@@ -583,7 +747,8 @@ const R = SC.render = (() => {
     P([[-9, -34], [0, -42], [0, -18], [-7, -18]], SC.css(SC.shade(canopy, 0.78)));
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
     ctx.beginPath(); ctx.ellipse(-3.4, -33, 2.6, 5.2, 0.35, 0, 6.283); ctx.fill();
-    // Parcel crate slung under the fuselage.
+    // Parcel crate slung under the fuselage (gone once all cargo is dropped).
+    if (o.cargo !== false) {
     P([[-13, 30], [13, 30], [11, 46], [-11, 46]], '#b07a42');
     P([[-13, 30], [0, 30], [0, 46], [-11, 46]], '#96652f');
     ctx.strokeStyle = '#6e4a20'; ctx.lineWidth = 2.4;
@@ -591,6 +756,7 @@ const R = SC.render = (() => {
     ctx.beginPath(); ctx.moveTo(0, 31); ctx.lineTo(0, 45); ctx.stroke();
     ctx.fillStyle = '#f4ecd8'; ctx.fillRect(3.5, 34.5, 7, 5.4);
     ctx.fillStyle = '#c23e2e'; ctx.fillRect(4.6, 35.6, 4.8, 1.5);
+    }
     // Propeller blur disc at the nose (top of frame in chase view).
     ctx.save();
     ctx.translate(0, -47);
@@ -739,6 +905,12 @@ const R = SC.render = (() => {
     world.rings.forEach((ring, i) => {
       if (ring.z > plane.z - 26 && ring.z < zMax + 200) items.push({ z: ring.z, kind: 'ring', o: ring, i });
     });
+    world.drops.forEach((zone, i) => {
+      if (zone.z > plane.z - 60 && zone.z < zMax + 420) items.push({ z: zone.z, kind: 'drop', o: zone, i });
+    });
+    for (const crate of G.crates || []) {
+      if (crate.z > plane.z - 40 && crate.z < zMax + 200) items.push({ z: crate.z, kind: 'crate', o: crate });
+    }
     if (world.pad.z > zMin && world.pad.z < zMax + 260) items.push({ z: world.pad.z, kind: 'pad', o: world.pad });
     items.sort((a, b) => b.z - a.z);
     for (const it of items) {
@@ -750,16 +922,23 @@ const R = SC.render = (() => {
       else if (it.kind === 'storm') drawStorm(route, it.o, t, G.flash);
       else if (it.kind === 'ring') {
         const state = it.o.state === 'hit' ? 'hit' : it.o.state === 'miss' ? 'miss'
-          : it.i === G.nextRing ? 'next' : 'todo';
+          : it.i === G.nextRing && G.objectiveKind === 'ring' ? 'next' : 'todo';
         if (state !== 'hit' || t - it.o.hitAt < 0.9) drawRing(route, it.o, state, t);
-      } else if (it.kind === 'pad') drawPad(route, it.o, t, G.nextRing >= world.rings.length);
+      } else if (it.kind === 'drop') {
+        const isNext = G.objectiveKind === 'drop' && G.objectives[G.nextObj] && G.objectives[G.nextObj].o === it.o;
+        const state = it.o.state === 'todo' ? (isNext ? 'next' : 'todo') : it.o.state;
+        drawDropZone(route, it.o, state, t);
+      } else if (it.kind === 'crate') drawCrate(route, it.o, t);
+      else if (it.kind === 'pad') drawPad(route, it.o, t, G.objectiveKind === 'pad');
     }
+    if (G.dropAim && G.state === 'fly') drawAimMarker(route, G.dropAim, G.dropReady, t);
     drawParticles(G);
     // The plane itself, projected (sits low-centre in chase view).
     const pp = project(plane.x, plane.y, plane.z);
     if (pp && G.state !== 'crashed') {
       const scale = (V.H / 720) * 1.06;
-      drawPlane(pp.x, pp.y, scale, plane.bank * 0.92, plane.pitch, G.livery, t, { boost: G.boosting });
+      drawPlane(pp.x, pp.y, scale, plane.bank * 0.92, plane.pitch, G.livery, t,
+        { boost: G.boosting, cargo: G.parcels > 0 });
     }
     drawPrecip(G, dt);
     if (G.flash > 0.02) {

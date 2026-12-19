@@ -34,7 +34,10 @@
   // ---------- world building ----------
   function buildWorld(route) {
     const rand = SC.rng(route.seed * 7919 + 13);
-    const world = { trees: [], buildings: [], balloons: [], flocks: [], clouds: [], rings: [], storms: [], pad: null };
+    const world = { trees: [], buildings: [], balloons: [], flocks: [], clouds: [], rings: [], drops: [], storms: [], pad: null, wind: { x: 0, z: 0 } };
+    // Crosswind that drifts parachuting crates (stronger in bad weather).
+    const windBase = (SC.WEATHER[route.weather] || SC.WEATHER.clear).wind;
+    world.wind = { x: (route.seed % 2 ? 1 : -1) * windBase * (0.7 + rand() * 0.6), z: (rand() - 0.5) * windBase * 0.5 };
     const treeCount = Math.round(route.treeDensity * 980);
     for (let i = 0; i < treeCount; i++) {
       const z = -80 + rand() * (route.length + 620);
@@ -95,6 +98,26 @@
       y = SC.clamp(Math.max(y, SC.terrainH(route, x, z) + 18), 24, 82);
       world.rings.push({ x, y, z, r: route.diff >= 4 ? 13.5 : 15.5, state: 'todo', hitAt: -9 });
     }
+    // Cargo drop zones, interleaved between rings as objectives. Each sits
+    // midway between two rings; x is picked from candidates for flat ground
+    // near the centre line (preferring dry land over water/lava).
+    for (let i = 0; i < route.drops; i++) {
+      const ringIdx = Math.min(route.rings - 2, Math.floor(((i + 1) / (route.drops + 1)) * route.rings));
+      const z = (world.rings[ringIdx].z + world.rings[ringIdx + 1].z) / 2;
+      const cx = SC.centerX(route, z);
+      let best = null;
+      for (const off of [0, -20, 20, -36, 36, -52, 52]) {
+        const x = cx + off;
+        const h = SC.terrainH(route, x, z);
+        const slope = Math.abs(SC.terrainH(route, x + 9, z) - h) + Math.abs(SC.terrainH(route, x, z + 9) - h);
+        const wet = route.water !== null && h < route.water + 0.4;
+        const cost = Math.abs(off) * 0.55 + slope * 2.6 + (wet ? (route.lava ? 400 : 26) : 0)
+          + Math.max(0, h - 30) * 1.4;
+        if (!best || cost < best.cost) best = { x, h, cost };
+      }
+      const y = Math.max(best.h, route.water !== null ? route.water : -99) + 0.5;
+      world.drops.push({ x: best.x, y, z, r: 24, state: 'todo', hitAt: -9, result: null });
+    }
     const padZ = route.length;
     const padX = SC.centerX(route, padZ);
     world.pad = { x: padX, z: padZ,
@@ -113,8 +136,11 @@
     routeIdx: 0, route: SC.ROUTES[0], world: null,
     plane: { x: 0, y: 42, z: 0, heading: 0, pitch: 0, bank: 0, speed: 56 },
     livery: SC.LIVERIES[0],
-    timeLeft: 0, elapsed: 0, countdown: 0, score: 0, ringScore: 0,
+    timeLeft: 0, elapsed: 0, countdown: 0, score: 0, ringScore: 0, dropScore: 0,
     ringsHit: 0, nextRing: 0, combo: 0, comboPop: 0,
+    objectives: [], nextObj: 0, objectiveKind: 'ring',
+    parcels: 2, dropsHit: 0, dropsResolved: 0, crates: [], dropCooldown: 0,
+    dropAim: null, dropReady: false,
     hull: 100, parcel: 100, objective: null, groundBelow: 0,
     boosting: false, diving: false, stalling: false, inStorm: false,
     shake: 0, flash: 0, damageFlash: 0, invuln: 0,
@@ -149,29 +175,152 @@
     G.plane = { x: SC.centerX(G.route, 0), y: alt, z: -30, heading: 0, pitch: 0, bank: 0, speed: 54 };
     G.timeLeft = G.route.time;
     G.elapsed = 0; G.countdown = 3.0;
-    G.score = 0; G.ringScore = 0; G.ringsHit = 0; G.nextRing = 0;
+    G.score = 0; G.ringScore = 0; G.dropScore = 0; G.ringsHit = 0; G.nextRing = 0;
     G.combo = 0; G.comboPop = 0; G.hull = 100; G.parcel = 100;
+    G.parcels = G.route.drops; G.dropsHit = 0; G.dropsResolved = 0;
+    G.crates = []; G.dropCooldown = 0; G.dropAim = null; G.dropReady = false;
+    // One objective sequence: rings and drop zones interleaved by z, pad last.
+    G.objectives = [
+      ...G.world.rings.map((o, i) => ({ kind: 'ring', o, i, z: o.z })),
+      ...G.world.drops.map((o, i) => ({ kind: 'drop', o, i, z: o.z })),
+    ].sort((a, b) => a.z - b.z);
+    G.nextObj = 0;
     G.shake = 0; G.flash = 0; G.damageFlash = 0; G.invuln = 0;
     G.popups = []; G.warning = ''; G.result = null;
     G.state = 'fly'; G.stateT = 0; G.frozen = false;
     updateObjective();
-    setStatus(`Flying ${G.route.name}. Thread rings for time, reach the landing pad.`);
+    setStatus(`Flying ${G.route.name}. Thread rings for time, press Space to drop cargo on the pink targets, reach the landing pad.`);
   }
   function toMenu() {
     G.state = 'menu'; G.stateT = 0; G.frozen = false; G.showHow = false;
     G.routeIdx = 0; G.route = SC.ROUTES[0];
     G.world = buildWorld(G.route);
+    G.objectives = []; G.nextObj = 0; G.objectiveKind = 'ring'; G.nextRing = 0;
+    G.crates = []; G.dropAim = null; G.parcels = G.route.drops;
+    G.dropsHit = 0; G.dropsResolved = 0;
     G.livery = SC.LIVERIES[SC.clamp(G.save.livery, 0, SC.LIVERIES.length - 1)];
     poseMenuPlane(620);
     SC.audio.engine(0, false);
     setStatus('Sky Courier route menu. Choose a route to fly.');
   }
+  function objectiveResolved(obj) {
+    return obj.kind === 'ring' ? obj.o.state !== 'todo' : obj.o.state !== 'todo';
+  }
   function updateObjective() {
-    if (G.nextRing < G.world.rings.length) {
-      const r = G.world.rings[G.nextRing];
-      G.objective = { x: r.x, y: r.y, z: r.z };
+    while (G.nextObj < G.objectives.length && objectiveResolved(G.objectives[G.nextObj])) G.nextObj += 1;
+    // nextRing still tracks the next unresolved ring for ring colouring.
+    G.nextRing = G.world.rings.findIndex((r) => r.state === 'todo');
+    if (G.nextRing < 0) G.nextRing = G.world.rings.length;
+    if (G.nextObj < G.objectives.length) {
+      const obj = G.objectives[G.nextObj];
+      G.objectiveKind = obj.kind;
+      G.objective = obj.kind === 'ring'
+        ? { x: obj.o.x, y: obj.o.y, z: obj.o.z }
+        : { x: obj.o.x, y: obj.o.y + 38, z: obj.o.z }; // fly over the target
     } else {
+      G.objectiveKind = 'pad';
       G.objective = { x: G.world.pad.x, y: G.world.pad.y + 15, z: G.world.pad.z };
+    }
+  }
+  function nextDropZone() {
+    return G.world.drops.find((d) => d.state === 'todo') || null;
+  }
+
+  // ---------- cargo drops ----------
+  // One physics step shared by the real crate and the landing prediction,
+  // so the white aim marker on the ground is honest.
+  function crateStep(c, dt, wind) {
+    c.t += dt;
+    if (c.t < 0.35) { // free fall before the parachute opens
+      c.vy -= 30 * dt;
+      c.vx += (wind.x - c.vx) * dt * 0.22;
+      c.vz += (wind.z - c.vz) * dt * 0.22;
+    } else { // under canopy: slow descent, drifts with the wind
+      c.vy += (-12.5 - c.vy) * Math.min(1, dt * 2.4);
+      c.vx += (wind.x - c.vx) * dt * 0.85;
+      c.vz += (wind.z - c.vz) * dt * 0.85;
+    }
+    c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
+  }
+  function surfaceY(x, z) {
+    const g = SC.terrainH(G.route, x, z);
+    return G.route.water !== null ? Math.max(g, G.route.water) : g;
+  }
+  function predictLanding() {
+    const p = G.plane;
+    const c = { x: p.x, y: p.y - 3, z: p.z, t: 0,
+      vx: Math.sin(p.heading) * p.speed * 0.55,
+      vy: Math.sin(p.pitch) * p.speed * 0.4,
+      vz: Math.cos(p.heading) * p.speed * 0.55 };
+    const dt = 1 / 60;
+    for (let i = 0; i < 540; i++) {
+      crateStep(c, dt, G.world.wind);
+      if (c.y <= surfaceY(c.x, c.z) + 0.6) break;
+    }
+    return c;
+  }
+  function dropCargo() {
+    if (G.state !== 'fly' || G.countdown > 0 || G.parcels <= 0 || G.dropCooldown > 0) return false;
+    const zone = nextDropZone();
+    if (!zone) { popup('NO DROP ZONES LEFT', '', '#ffb0a0'); return false; }
+    const p = G.plane;
+    G.parcels -= 1;
+    G.dropCooldown = 0.9;
+    zone.state = 'falling';
+    G.crates.push({ x: p.x, y: p.y - 3, z: p.z, t: 0, zone, landed: false, result: null,
+      vx: Math.sin(p.heading) * p.speed * 0.55,
+      vy: Math.sin(p.pitch) * p.speed * 0.4,
+      vz: Math.cos(p.heading) * p.speed * 0.55, sway: Math.random() * 6.28 });
+    SC.audio.drop();
+    popup('CARGO AWAY!', `Parcels left: ${G.parcels}`, '#ff9ecb');
+    updateObjective();
+    return true;
+  }
+  function scoreLanding(crate) {
+    const zone = crate.zone;
+    const dist = Math.hypot(crate.x - zone.x, crate.z - zone.z);
+    G.dropsResolved += 1;
+    let result, points = 0, bonus = 0;
+    if (dist <= 11) { result = 'PERFECT'; points = 400; bonus = 6; }
+    else if (dist <= zone.r) { result = 'GOOD'; points = 200; bonus = 3; }
+    else result = 'MISS';
+    zone.state = result === 'MISS' ? 'miss' : 'hit';
+    zone.result = result;
+    zone.hitAt = G.t;
+    crate.result = result;
+    if (points > 0) {
+      G.dropsHit += 1;
+      G.score += points; G.dropScore += points;
+      G.timeLeft += bonus;
+      SC.render.burst(crate.x, crate.y + 2, crate.z, result === 'PERFECT' ? '#ffd23e' : '#ff5da2', 36, 15);
+      SC.audio.dropHit(result === 'PERFECT');
+      popup(result === 'PERFECT' ? 'PERFECT DROP!' : 'GOOD DROP!',
+        `+${points} · +${bonus}s · Drops ${G.dropsHit}/${G.route.drops}`,
+        result === 'PERFECT' ? '#ffd23e' : '#ff9ecb', true);
+    } else {
+      SC.render.burst(crate.x, crate.y + 1.5, crate.z, '#c8cfda', 18, 9);
+      SC.audio.miss();
+      popup('DROP MISSED', `Landed ${Math.round(dist * 2)}m from the target`, '#ffb0a0');
+    }
+    if (G.route.water !== null && SC.terrainH(G.route, crate.x, crate.z) < G.route.water && !G.route.lava) {
+      SC.audio.splash();
+    }
+    updateObjective();
+  }
+  function updateCrates(dt) {
+    for (const crate of G.crates) {
+      if (crate.landed) continue;
+      // Sub-step so fast crates cannot tunnel through the ground.
+      const steps = Math.max(1, Math.ceil(dt / (1 / 60)));
+      for (let i = 0; i < steps && !crate.landed; i++) {
+        crateStep(crate, dt / steps, G.world.wind);
+        const sy = surfaceY(crate.x, crate.z);
+        if (crate.y <= sy + 0.6) {
+          crate.y = sy + 0.6;
+          crate.landed = true;
+          scoreLanding(crate);
+        }
+      }
     }
   }
   function popup(text, sub, color, big) {
@@ -186,6 +335,8 @@
 
   function damage(amount, cause) {
     if (G.invuln > 0 || G.state !== 'fly') return;
+    // Gentler bumps on the opening routes so a first-time judge survives.
+    amount *= G.routeIdx <= 2 ? 0.55 : G.routeIdx <= 4 ? 0.8 : 1;
     G.invuln = 1.1;
     G.hull = Math.max(0, G.hull - amount);
     G.parcel = Math.max(0, G.parcel - amount * 0.72);
@@ -208,8 +359,10 @@
     const hullScore = Math.round(G.hull * 4);
     const timeScore = Math.round(Math.max(0, G.timeLeft) * 25);
     const total = G.score + parcelScore + hullScore + timeScore;
-    const quality = (G.ringsHit / route.rings) * 0.45 + (G.parcel / 100) * 0.25
-      + (G.hull / 100) * 0.15 + SC.clamp(G.timeLeft / route.time, 0, 1) * 0.15;
+    const quality = (G.ringsHit / route.rings) * 0.35
+      + (route.drops ? G.dropsHit / route.drops : 1) * 0.2
+      + (G.parcel / 100) * 0.2
+      + (G.hull / 100) * 0.1 + SC.clamp(G.timeLeft / route.time, 0, 1) * 0.15;
     const grade = quality >= 0.82 ? 'S' : quality >= 0.66 ? 'A' : quality >= 0.5 ? 'B' : 'C';
     const stars = grade === 'S' || grade === 'A' ? 3 : grade === 'B' ? 2 : 1;
     const prev = G.save.routes[G.routeIdx];
@@ -222,6 +375,7 @@
       stars: Math.max(prev ? prev.stars || 0 : 0, stars),
       bestTime: prev && prev.bestTime ? Math.min(prev.bestTime, G.elapsed) : G.elapsed,
       bestScore: Math.max(prev ? prev.bestScore || 0 : 0, total),
+      bestDrops: Math.max(prev ? prev.bestDrops || 0 : 0, G.dropsHit),
     };
     recomputeStars();
     const unlocks = [];
@@ -232,7 +386,10 @@
       if (starsBefore < liv.stars && G.save.totalStars >= liv.stars) unlocks.push(`Livery · ${liv.name}`);
     }
     G.result = { grade, stars, time: G.elapsed, bestTime: G.save.routes[G.routeIdx].bestTime,
-      ringScore: G.ringScore, parcelScore, hullScore, timeScore, total, unlocks };
+      ringScore: G.ringScore, dropScore: G.dropScore,
+      dropsHit: G.dropsHit, dropsTotal: route.drops,
+      accuracy: route.drops ? Math.round((G.dropsHit / route.drops) * 100) : 100,
+      parcelScore, hullScore, timeScore, total, unlocks };
     G.score = total;
     G.state = 'results'; G.stateT = 0;
     persist();
@@ -261,9 +418,16 @@
       while (rel < -Math.PI) rel += Math.PI * 2;
       bankTarget = SC.clamp(rel * 1.9, -1, 1);
       pitchTarget = SC.clamp((G.objective.y - plane.y) / 34, -1, 1);
+      // Autopilot drops when the predicted landing point is on target.
+      if (G.objectiveKind === 'drop' && G.countdown <= 0 && G.parcels > 0) {
+        const zone = nextDropZone();
+        const aim = predictLanding();
+        const d = zone ? Math.hypot(aim.x - zone.x, aim.z - zone.z) : 999;
+        if (d < 8 || (zone && plane.z > zone.z - 16 && d < 17)) dropCargo();
+      }
     }
     G.boosting = !!(keys.ShiftLeft || keys.ShiftRight) && G.countdown <= 0;
-    G.diving = !!keys.Space && G.countdown <= 0;
+    G.diving = !!keys.KeyC && G.countdown <= 0; // Space is cargo drop now
     if (G.diving) pitchTarget = -1;
 
     plane.bank += (bankTarget * 0.98 - plane.bank) * Math.min(1, dt * 3.4);
@@ -351,30 +515,54 @@
     }
     G.elapsed += dt;
     G.timeLeft -= dt;
+    G.dropCooldown = Math.max(0, G.dropCooldown - dt);
+    updateCrates(dt);
+    if (G.state !== 'fly') return;
 
-    // --- rings ---
-    if (G.nextRing < G.world.rings.length) {
-      const ring = G.world.rings[G.nextRing];
-      const dx = plane.x - ring.x, dy = plane.y - ring.y, dz = plane.z - ring.z;
-      if (dx * dx + dy * dy + dz * dz < (ring.r + 2.5) * (ring.r + 2.5)) {
-        ring.state = 'hit'; ring.hitAt = G.t;
-        G.combo += 1; G.comboPop = 1; G.ringsHit += 1;
-        const points = 100 + 50 * (G.combo - 1);
-        G.score += points; G.ringScore += points;
-        G.timeLeft += route.ringTime;
-        SC.render.burst(ring.x, ring.y, ring.z, '#ffd23e', 34, 16);
-        SC.audio.ring(G.combo);
-        if (G.combo >= 3) popup(`COMBO ×${G.combo}`, `+${route.ringTime}s · +${points}`, '#ffd23e', true);
-        else popup(`+${route.ringTime}s`, `Ring ${G.ringsHit}/${route.rings} · +${points}`, '#7df0d8');
-        G.nextRing += 1;
-        updateObjective();
-      } else if (plane.z > ring.z + 7) {
-        ring.state = 'miss';
-        if (G.combo >= 2) popup('COMBO LOST', 'Ring missed', '#ff8a76');
-        else popup('RING MISSED', '', '#ffb0a0');
-        G.combo = 0;
+    // --- landing prediction marker for the next drop zone ---
+    const zoneAhead = nextDropZone();
+    if (zoneAhead && G.parcels > 0 && plane.z > zoneAhead.z - 420 && plane.z < zoneAhead.z + 40) {
+      const aim = predictLanding();
+      G.dropAim = { x: aim.x, z: aim.z, y: surfaceY(aim.x, aim.z) + 0.7, zone: zoneAhead };
+      G.dropReady = Math.hypot(aim.x - zoneAhead.x, aim.z - zoneAhead.z) <= zoneAhead.r;
+    } else {
+      G.dropAim = null;
+      G.dropReady = false;
+    }
+
+    // --- current objective: ring or drop zone ---
+    if (G.nextObj < G.objectives.length) {
+      const obj = G.objectives[G.nextObj];
+      if (obj.kind === 'ring') {
+        const ring = obj.o;
+        const dx = plane.x - ring.x, dy = plane.y - ring.y, dz = plane.z - ring.z;
+        if (dx * dx + dy * dy + dz * dz < (ring.r + 2.5) * (ring.r + 2.5)) {
+          ring.state = 'hit'; ring.hitAt = G.t;
+          G.combo += 1; G.comboPop = 1; G.ringsHit += 1;
+          const points = 100 + 50 * (G.combo - 1);
+          G.score += points; G.ringScore += points;
+          G.timeLeft += route.ringTime;
+          SC.render.burst(ring.x, ring.y, ring.z, '#ffd23e', 34, 16);
+          SC.audio.ring(G.combo);
+          if (G.combo >= 3) popup(`COMBO ×${G.combo}`, `+${route.ringTime}s · +${points}`, '#ffd23e', true);
+          else popup(`+${route.ringTime}s`, `Ring ${G.ringsHit}/${route.rings} · +${points}`, '#7df0d8');
+          updateObjective();
+        } else if (plane.z > ring.z + 7) {
+          ring.state = 'miss';
+          if (G.combo >= 2) popup('COMBO LOST', 'Ring missed', '#ff8a76');
+          else popup('RING MISSED', '', '#ffb0a0');
+          G.combo = 0;
+          SC.audio.miss();
+          updateObjective();
+        }
+      } else if (obj.o.state === 'todo' && plane.z > obj.o.z + 34) {
+        // Flew past a drop zone without dropping: it is missed, route goes on
+        // (the parcel stays aboard and can still serve a later zone).
+        obj.o.state = 'miss';
+        obj.o.result = 'SKIPPED';
+        G.dropsResolved += 1;
+        popup('DROP ZONE MISSED', 'Press SPACE over the pink target', '#ffb0a0');
         SC.audio.miss();
-        G.nextRing += 1;
         updateObjective();
       }
     }
@@ -413,7 +601,8 @@
         persist(); SC.audio.click();
         setStatus(`Livery equipped: ${SC.LIVERIES[idx].name}.`);
       }
-    } else if (action === 'how') { G.showHow = !G.showHow; SC.audio.click(); }
+    } else if (action === 'drop') { dropCargo(); }
+    else if (action === 'how') { G.showHow = !G.showHow; SC.audio.click(); }
     else if (action === 'mute') {
       G.save.muted = !G.save.muted;
       SC.audio.setMuted(G.save.muted);
@@ -470,7 +659,8 @@
       else if (e.code === 'ArrowUp' || e.code === 'KeyW') G.menuFocus = Math.max(0, G.menuFocus - 4);
       else if (e.code === 'Enter' || e.code === 'Space') doAction('route:' + G.menuFocus);
     } else if (G.state === 'fly') {
-      if (e.code === 'KeyP' || e.code === 'Escape') { G.state = 'pause'; G.stateT = 0; SC.audio.engine(0, false); }
+      if (e.code === 'Space' || e.code === 'KeyF') dropCargo();
+      else if (e.code === 'KeyP' || e.code === 'Escape') { G.state = 'pause'; G.stateT = 0; SC.audio.engine(0, false); }
       else if (e.code === 'KeyR') startRoute(G.routeIdx);
     } else if (G.state === 'pause') {
       if (e.code === 'KeyP' || e.code === 'Escape' || e.code === 'Enter') doAction('resume');
@@ -496,8 +686,14 @@
     startRoute(routeIdx);
     const ring = G.world.rings[ringIdx];
     for (let i = 0; i < ringIdx; i++) { G.world.rings[i].state = 'hit'; G.world.rings[i].hitAt = -9; }
-    G.nextRing = ringIdx;
     G.ringsHit = ringIdx;
+    // Drop zones well behind the posed plane count as delivered.
+    G.dropsHit = 0; G.dropsResolved = 0;
+    for (const d of G.world.drops) {
+      if (d.z < ring.z - back - 60) { d.state = 'hit'; d.result = 'GOOD'; G.dropsHit += 1; G.dropsResolved += 1; }
+    }
+    G.parcels = opts.parcels !== undefined ? opts.parcels : G.route.drops - G.dropsResolved;
+    G.dropScore = opts.dropScore || G.dropsHit * 300;
     G.plane.z = ring.z - back;
     G.plane.x = ring.x + (opts.dx || 0);
     G.plane.y = ring.y + (opts.dy || 0);
@@ -508,7 +704,7 @@
     G.boosting = !!opts.boost;
     G.combo = opts.combo || 0;
     G.score = opts.score || 0;
-    G.ringScore = G.score;
+    G.ringScore = Math.max(0, G.score - G.dropScore);
     G.timeLeft = opts.timeLeft || 40;
     G.hull = opts.hull || 100;
     G.parcel = opts.parcel || 100;
@@ -519,12 +715,28 @@
     G.frozen = true;
     G.state = 'fly';
   }
+  // A parachuting crate mid-flight toward the next drop zone (shot scenes).
+  function poseCrate() {
+    const zone = nextDropZone();
+    if (!zone) return;
+    zone.state = 'falling';
+    const p = G.plane;
+    G.crates = [{ x: p.x + (zone.x - p.x) * 0.5, y: p.y - 20, z: p.z + 100, t: 1.25,
+      vx: 2, vy: -12.5, vz: 14, zone, landed: false, result: null, sway: 1.3 }];
+    const aim = predictLanding();
+    G.dropAim = { x: aim.x, z: aim.z, y: surfaceY(aim.x, aim.z) + 0.7, zone };
+    G.dropReady = Math.hypot(aim.x - zone.x, aim.z - zone.z) <= zone.r;
+    updateObjective();
+  }
   function setupShot(n) {
     if (n === '1') {
-      // Cover: canyon ring flight, combo popup, balloons, full HUD.
-      poseFlight(0, 2, 92, { dx: -7, dy: 4, bank: -0.34, pitch: 0.05, heading: 0.07,
-        speed: 91, boost: true, combo: 4, score: 2450, timeLeft: 41.3, hull: 86, parcel: 92, elapsed: 24.6 });
+      // Cover: canyon ring ahead, pink drop-zone beacon beyond it, a crate
+      // parachuting toward the target, combo popup, balloons, full HUD.
+      poseFlight(0, 3, 80, { dx: -7, dy: 4, bank: -0.34, pitch: 0.05, heading: 0.07,
+        speed: 91, boost: true, combo: 4, score: 2450, timeLeft: 41.3, hull: 86, parcel: 92,
+        elapsed: 24.6, parcels: 1 });
       const p = G.plane;
+      poseCrate();
       if (G.world.balloons[0]) Object.assign(G.world.balloons[0], { x: p.x - 47, y: p.y + 15, z: p.z + 128 });
       if (G.world.balloons[1]) Object.assign(G.world.balloons[1], { x: p.x + 60, y: p.y + 24, z: p.z + 235 });
       if (G.world.flocks[0]) Object.assign(G.world.flocks[0], { x: p.x + 29, y: p.y + 11, z: p.z + 118 });
@@ -545,23 +757,28 @@
       G.menuFocus = 5;
       G.frozen = true;
     } else if (n === '3') {
-      // Night city: lit towers, moon, balloon burner, ring ahead.
+      // Night city: lit towers, moon, balloon burner, ring ahead and a
+      // pink drop-zone beacon with a crate parachuting toward it.
       G.save.livery = 3;
       poseFlight(5, 3, 92, { dx: 5, dy: 3, bank: 0.3, pitch: 0.03, heading: -0.05,
-        speed: 74, combo: 3, score: 1980, timeLeft: 38.6, hull: 78, parcel: 88, elapsed: 31.4 });
+        speed: 74, combo: 3, score: 1980, timeLeft: 38.6, hull: 78, parcel: 88, elapsed: 31.4,
+        parcels: 2 });
       const p = G.plane;
+      poseCrate();
       if (G.world.balloons[0]) Object.assign(G.world.balloons[0], { x: p.x - 46, y: p.y + 14, z: p.z + 190 });
       if (G.world.balloons[1]) Object.assign(G.world.balloons[1], { x: p.x + 58, y: p.y + 22, z: p.z + 330 });
       G.popups = [{ text: '+4s', sub: 'Ring 3/12 · +200', color: '#7df0d8', big: false, t: 0.3, life: 1.7 }];
     } else if (n === '4') {
       // Results: S grade, 3 stars, double unlock over the canyon.
-      poseFlight(0, 9, 150, { dx: 0, dy: 6, bank: 0.16, speed: 64, combo: 6, score: 3250,
-        timeLeft: 12.4, hull: 88, parcel: 94, elapsed: 47.2 });
+      poseFlight(0, 9, 150, { dx: 0, dy: 6, bank: 0.16, speed: 64, combo: 6, score: 3850,
+        timeLeft: 12.4, hull: 88, parcel: 94, elapsed: 47.2, parcels: 0, dropScore: 600 });
       G.ringsHit = 10;
+      G.dropsHit = 2; G.dropsResolved = 2;
       G.result = { grade: 'S', stars: 3, time: 47.2, bestTime: 47.2, ringScore: 3250,
-        parcelScore: 564, hullScore: 352, timeScore: 310, total: 4476,
+        dropScore: 600, dropsHit: 2, dropsTotal: 2, accuracy: 100,
+        parcelScore: 564, hullScore: 352, timeScore: 310, total: 5076,
         unlocks: ['Route 2 · Island Hopper', 'Livery · Harbor Teal'] };
-      G.score = 4476;
+      G.score = 5076;
       G.state = 'results';
       G.stateT = 1.4;
       G.frozen = true;

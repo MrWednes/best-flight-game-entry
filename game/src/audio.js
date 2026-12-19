@@ -89,6 +89,20 @@ SC.audio = (() => {
       tone(base * 2, t + 0.14, 0.46, 'triangle', 0.12);
     },
     miss() { if (ensure()) tone(330, ctx.currentTime, 0.25, 'triangle', 0.1, 220); },
+    drop() { // crate release: latch click + falling whistle
+      if (!ensure()) return;
+      const t = ctx.currentTime;
+      tone(520, t, 0.09, 'square', 0.08, 300);
+      tone(1180, t + 0.05, 0.55, 'sine', 0.07, 420);
+      noiseBurst(0.3, 1400, 0.06, 'bandpass');
+    },
+    dropHit(perfect) {
+      if (!ensure()) return;
+      const t = ctx.currentTime;
+      const notes = perfect ? [784, 988, 1175, 1568] : [659, 880, 1046];
+      notes.forEach((f, i) => tone(f, t + i * 0.09, 0.42, 'triangle', 0.2));
+      noiseBurst(0.18, 500, 0.12);
+    },
     thud(big) {
       if (!ensure()) return;
       noiseBurst(big ? 0.5 : 0.3, big ? 180 : 320, big ? 0.5 : 0.3);
